@@ -1,70 +1,96 @@
 name: Update israeli-bank-scrapers
 
+# Fully automatic: when a new israeli-bank-scrapers-core version is published,
+# upgrade it, verify (typecheck + tests), commit straight to master and trigger
+# a release. If verification fails, nothing is committed and an issue is opened.
+
 on:
   schedule:
-    - cron: '0 6 * * *' # 6 AM UTC daily (morning in Israel)
+    - cron: '0 */6 * * *' # every 6 hours
   workflow_dispatch:
+
+concurrency:
+  group: update-israeli-bank-scrapers
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write # push the upgrade commit
+      actions: write # trigger the release workflow
+      issues: write # report failed upgrades
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: master
 
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
           cache: yarn
 
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev
-
-      - name: Get current version
-        id: old
-        run: |
-          ver=$(yarn list --pattern israeli-bank-scrapers-core --depth=0 --json --non-interactive --no-progress | jq -r '.data.trees[].name' | cut -d'@' -f2)
-          echo "version=${ver}" >> $GITHUB_OUTPUT
-
-      - name: Upgrade israeli-bank-scrapers-core
-        run: yarn upgrade israeli-bank-scrapers-core --latest
-
-      - name: Get new version
-        id: new
-        run: |
-          ver=$(yarn list --pattern israeli-bank-scrapers-core --depth=0 --json --non-interactive --no-progress | jq -r '.data.trees[].name' | cut -d'@' -f2)
-          echo "version=${ver}" >> $GITHUB_OUTPUT
-
-      - name: Check if version changed
+      - name: Check for a new version
         id: check
         run: |
-          if [ "${{ steps.old.outputs.version }}" = "${{ steps.new.outputs.version }}" ]; then
-            echo "changed=false" >> $GITHUB_OUTPUT
+          old=$(node -p "require('./package.json').dependencies['israeli-bank-scrapers-core'].replace(/^[\^~]/, '')")
+          new=$(npm view israeli-bank-scrapers-core version)
+          echo "old=${old}" >> "$GITHUB_OUTPUT"
+          echo "new=${new}" >> "$GITHUB_OUTPUT"
+          if [ "$old" = "$new" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already on latest version ${old}"
           else
-            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Upgrading ${old} -> ${new}"
           fi
 
-      - name: Install and typecheck
+      - name: Install system dependencies
         if: steps.check.outputs.changed == 'true'
-        run: yarn install && yarn typecheck
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev
 
-      - name: Create pull request
+      - name: Upgrade israeli-bank-scrapers-core
         if: steps.check.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@70a41aba780001da0a30141984ae2a0c95d8704e
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: deps/israeli-bank-scrapers-core
-          base: master
-          assignees: agammyshhay
-          delete-branch: true
-          commit-message: 'fix: upgrade israeli-bank-scrapers-core to ${{ steps.new.outputs.version }}'
-          title: 'Fix: upgrade scrapers to ${{ steps.new.outputs.version }}'
-          body: |
-            Automated upgrade of israeli-bank-scrapers-core: `${{ steps.old.outputs.version }}` → `${{ steps.new.outputs.version }}`
+        run: |
+          yarn install --frozen-lockfile
+          yarn upgrade "israeli-bank-scrapers-core@${{ steps.check.outputs.new }}"
 
-            **Typecheck:** ✅ Passed
+      - name: Typecheck
+        if: steps.check.outputs.changed == 'true'
+        run: yarn typecheck
 
-            [View upstream changes](https://github.com/eshaham/israeli-bank-scrapers/compare/v${{ steps.old.outputs.version }}...v${{ steps.new.outputs.version }})
+      - name: Test
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          yarn test:main
+          yarn test:preload
+          yarn test:renderer
+
+      - name: Commit and push to master
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json yarn.lock
+          git commit -m "fix: update israeli-bank-scrapers-core to ${{ steps.check.outputs.new }}" \
+            -m "Automated upgrade ${{ steps.check.outputs.old }} -> ${{ steps.check.outputs.new }} (typecheck and tests passed)."
+          git push origin HEAD:master
+
+      # Pushes made with GITHUB_TOKEN don't trigger other workflows, so start the release explicitly.
+      - name: Trigger release
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release.yml --ref master
+
+      - name: Report failure
+        if: failure() && steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Automatic upgrade to israeli-bank-scrapers-core ${{ steps.check.outputs.new }} failed"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --assignee agammyshhay --title "$title" --body \
+              "The automatic upgrade ${{ steps.check.outputs.old }} → ${{ steps.check.outputs.new }} failed, so nothing was committed. See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi

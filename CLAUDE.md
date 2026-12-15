@@ -142,7 +142,7 @@ Runtime proxy support: `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`.
 
 ### Scraper Auto-Update Workflow
 
-`.github/workflows/update-israeli-bank-scrapers.yml` runs daily at 6 AM UTC. It checks npm for a newer `israeli-bank-scrapers-core` version, runs `yarn typecheck`, and creates a PR (assigned to `agammyshhay`) only if the version changed and types pass. The PR uses a `fix:` commit prefix so merging triggers a patch release via semantic-release. Renovate is configured (`.github/renovate.json`) to ignore `israeli-bank-scrapers-core` to avoid conflicting PRs.
+`.github/workflows/update-israeli-bank-scrapers.yml` runs every 6 hours (and on manual dispatch). It checks npm for a newer `israeli-bank-scrapers-core` version; if found, it upgrades, runs `yarn typecheck` + main/preload/renderer tests, then **commits directly to master** (`fix:` prefix) and triggers `release.yml` via `gh workflow run` (pushes made with `GITHUB_TOKEN` don't trigger other workflows), producing a patch release with no manual step. If any check fails, nothing is committed and an issue is opened (assigned to `agammyshhay`). A version bump that needs a newer Node fails the `yarn upgrade` engines check and is reported the same way — bump `.node-version` manually then. Renovate is configured (`.github/renovate.json`) to ignore `israeli-bank-scrapers-core` to avoid conflicting PRs.
 
 ### Release Workflow
 

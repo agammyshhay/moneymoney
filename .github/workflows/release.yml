@@ -81,7 +81,6 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - macos-latest
           - ubuntu-latest
           - windows-2022 # pinned: node-gyp can't detect VS 18 on windows-latest (needed to build keytar)
 

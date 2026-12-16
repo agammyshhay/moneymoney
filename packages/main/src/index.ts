@@ -1,3 +1,6 @@
+// [CUSTOM-TIMEZONE-START] must stay the first import: pins dates to Israel time before any date code runs
+import './timezone';
+// [CUSTOM-TIMEZONE-END]
 import { app, BrowserWindow } from 'electron';
 import { platform } from 'node:process';
 import { registerHandlers } from './handlers';

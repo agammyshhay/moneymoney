@@ -28,6 +28,11 @@ export async function scrape(
     executablePath: chromePath,
     defaultTimeout: timeout,
     args: proxyArgs, // Add proxy configuration to browser args
+    // [CUSTOM-TIMEZONE-START] bank pages run in Israel time even when the computer is set elsewhere
+    preparePage: async (page) => {
+      await page.emulateTimezone('Asia/Jerusalem');
+    },
+    // [CUSTOM-TIMEZONE-END]
   };
   const scraper = createScraper(options);
   scraper.onProgress((eventCompanyId: string, payload: { type: string }) => {
